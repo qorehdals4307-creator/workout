@@ -1,0 +1,485 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, user-scalable=no">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="운동기록">
+  <meta name="theme-color" content="#E84B2A">
+  <title>운동기록</title>
+  <link rel="manifest" href="manifest.json">
+  <link rel="apple-touch-icon" href="icon.svg">
+  <style>
+    * { margin:0; padding:0; box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+    html, body { height:100%; overflow-x:hidden; }
+    body { background:#F5F5F3; font-family:'Apple SD Gothic Neo','Malgun Gothic','맑은 고딕',sans-serif; }
+    #loading {
+      display:flex; flex-direction:column; align-items:center; justify-content:center;
+      height:100vh; background:#F5F5F3; gap:16px;
+    }
+    .spinner {
+      width:32px; height:32px; border:3px solid #EEE;
+      border-top-color:#E84B2A; border-radius:50%;
+      animation:spin 0.8s linear infinite;
+    }
+    @keyframes spin { to { transform:rotate(360deg); } }
+    button { -webkit-appearance:none; appearance:none; }
+    input[type=number]::-webkit-inner-spin-button,
+    input[type=number]::-webkit-outer-spin-button { -webkit-appearance:none; }
+    /* Safe area for iPhone notch */
+    .safe-top { padding-top: env(safe-area-inset-top); }
+    .safe-bottom { padding-bottom: env(safe-area-inset-bottom); }
+  </style>
+</head>
+<body>
+  <div id="loading">
+    <div class="spinner"></div>
+    <div style="font-size:11px;color:#BBB;letter-spacing:3px">LOADING</div>
+  </div>
+  <div id="root"></div>
+
+  <script src="https://unpkg.com/react@18/umd/react.production.min.js" crossorigin></script>
+  <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js" crossorigin></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+
+  <script type="text/babel" data-presets="react">
+    const { useState, useEffect, useRef } = React;
+
+    // ── localStorage helpers ──────────────────────────────────
+    const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch(e){} };
+    const load = (k) => { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : null; } catch(e){ return null; } };
+
+    // ── Data ─────────────────────────────────────────────────
+    const WEEK_TIPS = {
+      1:"새 루틴 첫 주. 무게보다 폼 점검에 집중. 벤치 65kg이 가볍게 느껴져도 참고 채우기.",
+      2:"본격 적응 구간. 벤치 70kg 도전. 안 되는 세트가 있어도 괜찮다.",
+      3:"동일 중량으로 완성도 높이기. 모든 세트 채우는 것이 목표.",
+      4:"가장 힘든 주. 75kg 도전. 피로 누적되어도 밀어붙이기. 디로딩 후 슈퍼컴펜세이션으로 돌아온다.",
+      5:"디로딩 주. 중량 50~60%, 세트 수 절반. 회복에 집중. 러닝은 평소대로.",
+    };
+    const BENCH_A={1:{kg:65,sets:5,reps:"5"},2:{kg:70,sets:5,reps:"4~5"},3:{kg:70,sets:5,reps:"5"},4:{kg:75,sets:5,reps:"3~5"},5:{kg:40,sets:3,reps:"5"}};
+    const BENCH_B={1:{kg:50,sets:4,reps:"10"},2:{kg:55,sets:4,reps:"9~10"},3:{kg:55,sets:4,reps:"10"},4:{kg:60,sets:4,reps:"8~9"},5:{kg:35,sets:2,reps:"10"}};
+    const LAT_PD ={1:{kg:50,sets:4,reps:"10"},2:{kg:55,sets:4,reps:"9~10"},3:{kg:55,sets:4,reps:"10"},4:{kg:60,sets:4,reps:"8~9"},5:{kg:40,sets:2,reps:"10"}};
+    const PULL_TEMPO={1:"4초 하강",2:"4초 하강",3:"5초 하강",4:"5초 하강",5:"3초 하강"};
+    const PULL_REPS={1:"6",2:"6",3:"5~6",4:"6",5:"4"};
+    const DAY_KEYS=["mon","tue","wed","thu","fri"];
+    const DAY_KO={mon:"월",tue:"화",wed:"수",thu:"목",fri:"금"};
+    const DAY_FULL={mon:"월요일",tue:"화요일",wed:"수요일",thu:"목요일",fri:"금요일"};
+
+    const parseMax = s => { const m=(s||"").match(/(\d+)/g); return m?parseInt(m[m.length-1],10):10; };
+
+    const buildRoutine = week => {
+      const dl=week===5, s=n=>dl?Math.max(2,Math.ceil(n/2)):n;
+      const ba=BENCH_A[week],bb=BENCH_B[week],lp=LAT_PD[week];
+      return {
+        mon:{label:"Push A",tag:"스트렝스",color:"#E84B2A",light:"#FFF3F0",rest:"벤치 3분 / 보조 1.5~2분",exercises:[
+          {name:"벤치프레스",sets:ba.sets,reps:ba.reps,weight:`${ba.kg}kg`,note:"주력 강도 운동 · 5kg씩 증량",sugKg:ba.kg},
+          {name:"인클라인 덤벨프레스",sets:s(4),reps:"6~8",weight:"RPE 8",note:"상부 가슴 보완"},
+          {name:"숄더프레스",sets:s(4),reps:"6~8",weight:"RPE 8",note:"어깨 강도 자극"},
+          {name:"사이드 레터럴 레이즈",sets:s(3),reps:"12~15",weight:"RPE 7",note:"어깨 측면"},
+          {name:"라이잉 트라이셉스 익스텐션",sets:s(3),reps:"8~10",weight:"RPE 8",note:"삼두 장두 집중"},
+        ]},
+        tue:{label:"Pull A",tag:"스트렝스",color:"#1A5FCC",light:"#EEF4FF",rest:"풀업·로우 2.5분 / 나머지 1.5분",exercises:[
+          {name:"템포 풀업",sets:s(4),reps:PULL_REPS[week],weight:`1초 상승 / ${PULL_TEMPO[week]}`,note:"네거티브 집중 · 등 상부 극대화",noW:true},
+          {name:"와이드그립 T바 로우",sets:s(4),reps:"6~8",weight:"RPE 8",note:"팔꿈치 벌려 당기기 → 능형근·승모근"},
+          {name:"하이로우 (케이블)",sets:s(3),reps:"10~12",weight:"RPE 8",note:"팔꿈치 45~70° 벌려 귀 쪽으로"},
+          {name:"페이스풀",sets:s(4),reps:"15",weight:"RPE 7",note:"승모근 중부·후면 삼각근"},
+          {name:"바벨 컬",sets:s(4),reps:"6~8",weight:"RPE 8",note:"이두 강도 자극"},
+        ]},
+        wed:{label:"하체 + 코어",tag:"보조",color:"#1A9955",light:"#EDFBF3",rest:"레그프레스 2분 / 나머지 1~1.5분",exercises:[
+          {name:"레그프레스",sets:s(4),reps:"10~12",weight:"RPE 8",note:"러닝 다음날이면 가볍게"},
+          {name:"힙 스러스트",sets:s(3),reps:"12",weight:"RPE 8",note:"둔근 집중 · 다리 피로 적음"},
+          {name:"레그 컬",sets:s(3),reps:"12",weight:"RPE 7~8",note:"햄스트링 전후면 균형"},
+          {name:"플랭크 / 케이블 크런치",sets:s(3),reps:"30~45초 / 15회",weight:"—",note:"코어 마무리",noW:true},
+        ]},
+        thu:{label:"Push B",tag:"근비대",color:"#E84B2A",light:"#FFF3F0",rest:"벤치 1.5분 / 나머지 1분",exercises:[
+          {name:"벤치프레스",sets:bb.sets,reps:bb.reps,weight:`${bb.kg}kg`,note:"월요일보다 가볍게 · 볼륨 자극",sugKg:bb.kg},
+          {name:"사이드 레터럴 레이즈",sets:s(4),reps:"15",weight:"RPE 7",note:"어깨 측면 볼륨"},
+          {name:"케이블 크로스오버",sets:s(3),reps:"12~15",weight:"RPE 8",note:"가슴 수축 마무리"},
+          {name:"케이블 푸쉬다운",sets:s(3),reps:"12",weight:"RPE 8",note:"삼두 외측두"},
+          {name:"딥스",sets:s(3),reps:"10~12",weight:"RPE 8",note:"하부 가슴 + 삼두",noW:true},
+          {name:"업라이트 로우",sets:s(3),reps:"12",weight:"RPE 7",note:"어깨 전면·측면"},
+        ]},
+        fri:{label:"Pull B",tag:"근비대",color:"#1A5FCC",light:"#EEF4FF",rest:"모든 종목 1~1.5분",exercises:[
+          {name:"클로즈그립 렛풀다운",sets:lp.sets,reps:lp.reps,weight:`${lp.kg}kg`,note:"클로즈 그립 → 등 상부 자극",sugKg:lp.kg},
+          {name:"하이로우 (케이블)",sets:s(4),reps:"12",weight:"RPE 8",note:"팔꿈치 벌려 어깨 높이로"},
+          {name:"머신 로우",sets:s(3),reps:"10~12",weight:"RPE 8",note:"등 두께·상부 집중"},
+          {name:"리어 델트 플라이",sets:s(4),reps:"15",weight:"RPE 7",note:"후면 삼각근 볼륨"},
+          {name:"인클라인 덤벨 컬",sets:s(3),reps:"12",weight:"RPE 8",note:"이두 스트레치 자극"},
+          {name:"해머 컬",sets:s(3),reps:"12",weight:"RPE 7",note:"상완근 보완"},
+        ]},
+      };
+    };
+
+    // ── Summary Card for screenshot ───────────────────────────
+    function SummaryCard({ cardRef, week, day, cur, setLogs, wLogs }) {
+      const sk=(ei,si)=>`${week}-${day}-${ei}-${si}`;
+      const getLog=(ei,si)=>setLogs[sk(ei,si)];
+      const getW=(ei)=>wLogs[`${week}-${day}-${ei}`];
+      const total=cur.exercises.reduce((a,e)=>a+e.sets,0);
+      const done=cur.exercises.reduce((a,e,ei)=>a+Array.from({length:e.sets},(_,si)=>getLog(ei,si)!==undefined?1:0).reduce((x,y)=>x+y,0),0);
+      const pct=total>0?Math.round((done/total)*100):0;
+      const now=new Date();
+      const ds=`${now.getFullYear()}.${String(now.getMonth()+1).padStart(2,"0")}.${String(now.getDate()).padStart(2,"0")}`;
+      return (
+        <div ref={cardRef} style={{position:"fixed",left:"-9999px",top:0,width:360,background:"#fff",fontFamily:"'Apple SD Gothic Neo','Malgun Gothic',sans-serif",overflow:"visible"}}>
+          <div style={{background:cur.color,padding:"20px 20px 16px"}}>
+            <div style={{fontSize:11,color:"rgba(255,255,255,0.7)",letterSpacing:2,marginBottom:4}}>WORKOUT LOG · W{week}</div>
+            <div style={{fontSize:22,fontWeight:700,color:"#fff",marginBottom:2}}>{DAY_FULL[day]} · {cur.label}</div>
+            <div style={{fontSize:12,color:"rgba(255,255,255,0.8)"}}>{ds} · {cur.tag}</div>
+          </div>
+          <div style={{background:cur.light,padding:"12px 20px",display:"flex",alignItems:"center",gap:12}}>
+            <div style={{fontSize:28,fontWeight:700,color:cur.color}}>{pct}%</div>
+            <div style={{flex:1}}>
+              <div style={{height:6,background:"rgba(0,0,0,0.08)",borderRadius:3,overflow:"hidden",marginBottom:4}}>
+                <div style={{height:"100%",width:`${pct}%`,background:cur.color,borderRadius:3}}/>
+              </div>
+              <div style={{fontSize:11,color:cur.color,fontWeight:600}}>{done} / {total} 세트 완료</div>
+            </div>
+          </div>
+          <div style={{padding:"12px 20px 8px"}}>
+            {cur.exercises.map((ex,ei)=>{
+              const logs=Array.from({length:ex.sets},(_,si)=>getLog(ei,si));
+              if(!logs.some(l=>l!==undefined))return null;
+              const lw=getW(ei); const tgt=parseMax(ex.reps);
+              return (
+                <div key={ei} style={{marginBottom:12,paddingBottom:12,borderBottom:"1px solid #F0F0EE"}}>
+                  <div style={{display:"flex",justifyContent:"space-between",marginBottom:6}}>
+                    <div style={{fontSize:13,fontWeight:700,color:"#1A1A1A"}}>{ex.name}</div>
+                    <div style={{fontSize:12,color:cur.color,fontWeight:600}}>{lw!==undefined?`${lw}kg`:ex.reps+"회 목표"}</div>
+                  </div>
+                  <div style={{display:"flex",gap:5,flexWrap:"wrap"}}>
+                    {logs.map((log,si)=>{
+                      if(log===undefined)return <div key={si} style={{padding:"3px 8px",borderRadius:5,background:"#F5F5F5",fontSize:10,color:"#CCC",border:"1px dashed #E0E0E0"}}>{si+1}세트 —</div>;
+                      const diff=log===0?null:log-tgt;
+                      const bc=log===0?"#CCC":diff>0?"#1A9955":diff<0?"#E84B2A":cur.color;
+                      return <div key={si} style={{padding:"3px 8px",borderRadius:5,background:bc+"18",fontSize:10,fontWeight:600,color:bc,border:`1px solid ${bc}44`}}>{si+1}세트 {log===0?"스킵":`${log}회${diff>0?` +${diff}`:diff<0?` ${diff}`:""}`}</div>;
+                    })}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+          <div style={{background:"#F7F7F5",padding:"12px 20px 32px",display:"flex",justifyContent:"space-between",alignItems:"center"}}>
+            <div style={{fontSize:10,color:"#BBB",letterSpacing:1}}>Workout Tracker</div>
+            <div style={{fontSize:10,color:"#BBB"}}>{pct===100?"💪 SESSION COMPLETE":`${done}/${total} sets`}</div>
+          </div>
+        </div>
+      );
+    }
+
+    // ── Weight Dialog ─────────────────────────────────────────
+    function WeightDialog({exName,sugKg,curKg,onOk,onCancel,color}){
+      const [val,setVal]=useState(curKg??sugKg??20);
+      const [typing,setTyping]=useState(false);
+      const [str,setStr]=useState(String(curKg??sugKg??20));
+      const adj=d=>setVal(v=>Math.max(0,Math.round((v+d)*10)/10));
+      const commit=()=>{const n=parseFloat(str);if(!isNaN(n)&&n>=0)setVal(n);setTyping(false);};
+      const qb={width:46,height:36,borderRadius:8,border:"1.5px solid #EEE",background:"#FAFAFA",color:"#888",fontSize:11,fontWeight:700,cursor:"pointer"};
+      return (
+        <div style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.45)",zIndex:200,display:"flex",alignItems:"center",justifyContent:"center",padding:20}}>
+          <div style={{background:"#fff",borderRadius:18,padding:"26px 22px 22px",width:"100%",maxWidth:300,boxShadow:"0 16px 48px rgba(0,0,0,0.2)"}}>
+            <div style={{fontSize:10,color:"#BBB",letterSpacing:3,textTransform:"uppercase",marginBottom:5}}>사용 중량 기록</div>
+            <div style={{fontSize:14,fontWeight:600,color:"#111",marginBottom:22}}>{exName}</div>
+            {typing?(
+              <div style={{display:"flex",gap:8,alignItems:"center",marginBottom:14}}>
+                <input autoFocus type="number" value={str} onChange={e=>setStr(e.target.value)} onBlur={commit} onKeyDown={e=>{if(e.key==="Enter")commit();}}
+                  style={{flex:1,fontSize:32,fontWeight:700,color,border:`2px solid ${color}`,borderRadius:10,padding:"6px 12px",outline:"none",textAlign:"center",fontFamily:"inherit"}}/>
+                <span style={{fontSize:16,color:"#AAA"}}>kg</span>
+              </div>
+            ):(
+              <div style={{display:"flex",alignItems:"center",justifyContent:"center",gap:10,marginBottom:14}}>
+                <div style={{display:"flex",flexDirection:"column",gap:5}}>
+                  <button onClick={()=>adj(-5)} style={qb}>−5</button>
+                  <button onClick={()=>adj(-2.5)} style={qb}>−2.5</button>
+                </div>
+                <button onClick={()=>{setStr(String(val));setTyping(true);}} style={{textAlign:"center",minWidth:96,padding:"8px 10px",border:`2px dashed ${color}55`,borderRadius:12,background:color+"0D",cursor:"pointer"}}>
+                  <div style={{fontSize:44,fontWeight:700,color,lineHeight:1,fontFamily:"monospace"}}>{val}</div>
+                  <div style={{fontSize:10,color:"#AAA",marginTop:3}}>kg · 탭해서 직접 입력</div>
+                </button>
+                <div style={{display:"flex",flexDirection:"column",gap:5}}>
+                  <button onClick={()=>adj(2.5)} style={qb}>+2.5</button>
+                  <button onClick={()=>adj(5)} style={qb}>+5</button>
+                </div>
+              </div>
+            )}
+            {sugKg&&val!==sugKg&&<div style={{textAlign:"center",marginBottom:12}}><button onClick={()=>setVal(sugKg)} style={{fontSize:11,color:"#AAA",background:"none",border:"1px solid #EEE",borderRadius:6,padding:"3px 10px",cursor:"pointer"}}>루틴 기준 {sugKg}kg</button></div>}
+            <div style={{display:"flex",gap:8}}>
+              <button onClick={onCancel} style={{flex:1,padding:"12px 0",borderRadius:10,border:"1.5px solid #EEE",background:"#FAFAFA",color:"#AAA",fontSize:13,cursor:"pointer"}}>취소</button>
+              <button onClick={()=>onOk(val)} style={{flex:2,padding:"12px 0",borderRadius:10,border:"none",background:color,color:"#fff",fontSize:13,fontWeight:700,cursor:"pointer"}}>기록하기</button>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    // ── Rep Dialog ────────────────────────────────────────────
+    function RepDialog({repsStr,onOk,onCancel,color}){
+      const tgt=parseMax(repsStr);
+      const [val,setVal]=useState(tgt);
+      const adj=d=>setVal(v=>Math.max(0,v+d));
+      const c=val===0?"#CCC":val<tgt?"#E84B2A":val>tgt?"#1A9955":color;
+      const lbl=val===0?"스킵":val<tgt?`목표보다 ${tgt-val}회 부족`:val>tgt?`목표보다 ${val-tgt}회 초과 🔥`:"목표 달성 ✓";
+      return (
+        <div style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.45)",zIndex:200,display:"flex",alignItems:"center",justifyContent:"center",padding:20}}>
+          <div style={{background:"#fff",borderRadius:18,padding:"26px 22px 22px",width:"100%",maxWidth:300,boxShadow:"0 16px 48px rgba(0,0,0,0.2)"}}>
+            <div style={{fontSize:10,color:"#BBB",letterSpacing:3,textTransform:"uppercase",marginBottom:5}}>실제 수행 횟수</div>
+            <div style={{fontSize:13,color:"#AAA",marginBottom:22}}>목표 <span style={{color,fontWeight:700}}>{repsStr}회</span></div>
+            <div style={{display:"flex",alignItems:"center",justifyContent:"center",gap:18,marginBottom:14}}>
+              <button onClick={()=>adj(-1)} style={{width:46,height:46,borderRadius:12,border:"1.5px solid #EEE",background:"#FAFAFA",fontSize:20,cursor:"pointer",color:"#AAA",display:"flex",alignItems:"center",justifyContent:"center",fontWeight:700}}>−</button>
+              <div style={{textAlign:"center",minWidth:70}}>
+                <div style={{fontSize:48,fontWeight:700,color:c,lineHeight:1,fontFamily:"monospace",transition:"color 0.1s"}}>{val}</div>
+                <div style={{fontSize:10,color:"#CCC",marginTop:3}}>회</div>
+              </div>
+              <button onClick={()=>adj(1)} style={{width:46,height:46,borderRadius:12,border:"1.5px solid #EEE",background:"#FAFAFA",fontSize:20,cursor:"pointer",color:"#AAA",display:"flex",alignItems:"center",justifyContent:"center",fontWeight:700}}>+</button>
+            </div>
+            <div style={{display:"flex",gap:5,justifyContent:"center",marginBottom:18,flexWrap:"wrap"}}>
+              {[...new Set([Math.max(0,tgt-3),Math.max(0,tgt-2),Math.max(0,tgt-1),tgt,tgt+1,tgt+2,tgt+3])].map(n=>(
+                <button key={n} onClick={()=>setVal(n)} style={{padding:"5px 9px",borderRadius:7,border:`1.5px solid ${val===n?color:"#EEE"}`,background:val===n?color:"#FAFAFA",color:val===n?"#fff":"#AAA",fontSize:12,cursor:"pointer",fontWeight:val===n?700:400,transition:"all 0.1s"}}>{n}</button>
+              ))}
+            </div>
+            <div style={{textAlign:"center",fontSize:11,fontWeight:600,color:c,marginBottom:20,minHeight:16}}>{lbl}</div>
+            <div style={{display:"flex",gap:8}}>
+              <button onClick={onCancel} style={{flex:1,padding:"12px 0",borderRadius:10,border:"1.5px solid #EEE",background:"#FAFAFA",color:"#AAA",fontSize:13,cursor:"pointer"}}>취소</button>
+              <button onClick={()=>onOk(val)} style={{flex:2,padding:"12px 0",borderRadius:10,border:"none",background:val===0?"#EEE":color,color:val===0?"#AAA":"#fff",fontSize:13,fontWeight:700,cursor:"pointer",transition:"all 0.15s"}}>{val===0?"이 세트 스킵":"기록하기"}</button>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    // ── Screenshot Modal ──────────────────────────────────────
+    function SsModal({url,onClose}){
+      return (
+        <div style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.75)",zIndex:300,display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",padding:20}}>
+          <div style={{background:"#fff",borderRadius:16,overflow:"hidden",maxWidth:380,width:"100%",boxShadow:"0 20px 60px rgba(0,0,0,0.35)"}}>
+            <div style={{padding:"14px 16px",borderBottom:"1px solid #EEE",display:"flex",justifyContent:"space-between",alignItems:"center"}}>
+              <div>
+                <div style={{fontSize:13,fontWeight:700,color:"#1A1A1A"}}>운동 기록 카드</div>
+                <div style={{fontSize:11,color:"#BBB",marginTop:2}}>이미지를 꾹 눌러서 앨범에 저장하세요</div>
+              </div>
+              <button onClick={onClose} style={{background:"none",border:"none",fontSize:20,cursor:"pointer",color:"#CCC",padding:"4px 8px"}}>✕</button>
+            </div>
+            <img src={url} alt="운동 기록" style={{width:"100%",display:"block"}}/>
+            <div style={{padding:"10px 16px",background:"#F7F7F5",fontSize:11,color:"#AAA",textAlign:"center"}}>꾹 누르기 → 사진에 저장</div>
+          </div>
+        </div>
+      );
+    }
+
+    // ── Main App ──────────────────────────────────────────────
+    function WorkoutTracker(){
+      const todayN=new Date().getDay();
+      const defDay=[1,2,3,4,5].includes(todayN)?DAY_KEYS[todayN-1]:"mon";
+
+      const [week,setWeek]=useState(()=>load("wt_week")||1);
+      const [day,setDay]=useState(()=>load("wt_day")||defDay);
+      const [setLogs,setSL]=useState(()=>load("wt_sets")||{});
+      const [wLogs,setWL]=useState(()=>load("wt_weights")||{});
+      const [repDlg,setRepDlg]=useState(null);
+      const [wDlg,setWDlg]=useState(null);
+      const [ssUrl,setSsUrl]=useState(null);
+      const [capturing,setCapturing]=useState(false);
+      const cardRef=useRef(null);
+
+      const persist=(sl,wl,wk,dy)=>{save("wt_sets",sl);save("wt_weights",wl);save("wt_week",wk);save("wt_day",dy);};
+
+      const chWeek=w=>{setWeek(w);persist(setLogs,wLogs,w,day);};
+      const chDay=d=>{setDay(d);persist(setLogs,wLogs,week,d);};
+
+      const routine=buildRoutine(week);
+      const cur=routine[day];
+      const sk=(ei,si)=>`${week}-${day}-${ei}-${si}`;
+      const wk2=(ei)=>`${week}-${day}-${ei}`;
+      const getLog=(ei,si)=>setLogs[sk(ei,si)];
+      const getW=(ei)=>wLogs[wk2(ei)];
+      const isDone=(ei,si)=>getLog(ei,si)!==undefined;
+
+      const openRep=(ei,si)=>{
+        if(isDone(ei,si)){const n={...setLogs};delete n[sk(ei,si)];setSL(n);persist(n,wLogs,week,day);}
+        else setRepDlg({ei,si});
+      };
+      const okRep=reps=>{const n={...setLogs,[sk(repDlg.ei,repDlg.si)]:reps};setSL(n);persist(n,wLogs,week,day);setRepDlg(null);};
+      const okW=kg=>{const n={...wLogs,[wk2(wDlg.ei)]:kg};setWL(n);persist(setLogs,n,week,day);setWDlg(null);};
+
+      const total=cur.exercises.reduce((a,e)=>a+e.sets,0);
+      const done=cur.exercises.reduce((a,e,ei)=>a+Array.from({length:e.sets},(_,si)=>isDone(ei,si)?1:0).reduce((x,y)=>x+y,0),0);
+      const pct=total>0?Math.round((done/total)*100):0;
+
+      const setClr=(ei,si,rs,clr)=>{const l=getLog(ei,si);if(l===undefined)return null;const t=parseMax(rs);return l===0?"#CCC":l<t?"#E84B2A":l>t?"#1A9955":clr;};
+
+      const doScreenshot=async()=>{
+        if(!window.html2canvas||!cardRef.current||capturing)return;
+        setCapturing(true);
+        try{
+          const el=cardRef.current;
+          el.style.left="-9999px"; el.style.top="0"; el.style.position="fixed"; el.style.zIndex="-1";
+          el.style.height="auto"; el.style.overflow="visible"; el.style.visibility="visible";
+          await new Promise(r=>setTimeout(r,150));
+          const h=el.scrollHeight+40;
+          const canvas=await window.html2canvas(el,{scale:2,useCORS:true,backgroundColor:"#fff",logging:false,width:360,height:h,windowWidth:360,windowHeight:h,scrollX:0,scrollY:0});
+          el.style.left="-9999px"; el.style.visibility="hidden";
+          setSsUrl(canvas.toDataURL("image/png"));
+        }catch(e){alert("캡처 오류가 발생했습니다.");}
+        setCapturing(false);
+      };
+
+      return (
+        <div style={{minHeight:"100vh",background:"#F5F5F3",paddingBottom:"env(safe-area-inset-bottom, 30px)"}}>
+          <SummaryCard cardRef={cardRef} week={week} day={day} cur={cur} setLogs={setLogs} wLogs={wLogs}/>
+          {repDlg&&<RepDialog repsStr={cur.exercises[repDlg.ei].reps} color={cur.color} onOk={okRep} onCancel={()=>setRepDlg(null)}/>}
+          {wDlg&&<WeightDialog exName={cur.exercises[wDlg.ei].name} sugKg={cur.exercises[wDlg.ei].sugKg} curKg={getW(wDlg.ei)} color={cur.color} onOk={okW} onCancel={()=>setWDlg(null)}/>}
+          {ssUrl&&<SsModal url={ssUrl} onClose={()=>setSsUrl(null)}/>}
+
+          {/* Header */}
+          <div style={{background:"#fff",borderBottom:"1px solid #EEEEEC",padding:`calc(env(safe-area-inset-top, 0px) + 16px) 20px 14px`,position:"sticky",top:0,zIndex:50,boxShadow:"0 2px 12px rgba(0,0,0,0.06)"}}>
+            <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:14}}>
+              <div style={{display:"flex",alignItems:"center",gap:8}}>
+                <span style={{fontSize:10,letterSpacing:4,color:"#BBB",textTransform:"uppercase"}}>Workout</span>
+                <span style={{fontSize:10,color:cur.color,textTransform:"uppercase",fontWeight:700,letterSpacing:2}}>{cur.label}</span>
+              </div>
+              <button onClick={doScreenshot} disabled={done===0||capturing} style={{display:"flex",alignItems:"center",gap:4,padding:"6px 11px",borderRadius:8,border:`1.5px solid ${done>0?cur.color:"#EEE"}`,background:done>0?cur.light:"#FAFAFA",fontSize:11,color:done>0?cur.color:"#CCC",cursor:done>0?"pointer":"default",fontWeight:600,transition:"all 0.15s"}}>
+                {capturing?"⏳":"📸"} {capturing?"캡처 중":"기록 캡처"}
+              </button>
+            </div>
+            <div style={{display:"flex",gap:5,marginBottom:10}}>
+              {[1,2,3,4,5].map(w=>(
+                <button key={w} onClick={()=>chWeek(w)} style={{flex:1,padding:"7px 0",background:week===w?(w===5?"#FFFBE8":cur.light):"#FAFAFA",border:`1.5px solid ${week===w?(w===5?"#D4B800":cur.color):"#EEE"}`,color:week===w?(w===5?"#9A8000":cur.color):"#CCC",fontSize:10,letterSpacing:1,cursor:"pointer",borderRadius:6,fontWeight:week===w?700:400,transition:"all 0.15s"}}>{w===5?"DELOAD":`W${w}`}</button>
+              ))}
+            </div>
+            <div style={{display:"flex",gap:5}}>
+              {DAY_KEYS.map(d=>{
+                const r=routine[d];const act=day===d;
+                return <button key={d} onClick={()=>chDay(d)} style={{flex:1,padding:"11px 0",background:act?r.color:"#FAFAFA",border:`1.5px solid ${act?r.color:"#EEE"}`,color:act?"#fff":"#CCC",fontSize:16,fontWeight:act?700:400,cursor:"pointer",borderRadius:6,transition:"all 0.15s",boxShadow:act?`0 3px 10px ${r.color}33`:"none"}}>{DAY_KO[d]}</button>;
+              })}
+            </div>
+          </div>
+
+          <div style={{padding:"16px 20px 0"}}>
+            {/* Progress */}
+            <div style={{background:"#fff",borderRadius:12,padding:"14px 16px",marginBottom:12,border:"1px solid #EEEEEC",boxShadow:"0 1px 6px rgba(0,0,0,0.04)"}}>
+              <div style={{display:"flex",justifyContent:"space-between",marginBottom:8}}>
+                <span style={{fontSize:10,color:"#BBB",letterSpacing:2}}>오늘의 진행도</span>
+                <span style={{fontSize:10,color:pct===100?cur.color:"#BBB",fontWeight:pct===100?700:400}}>{done}/{total} sets {pct===100?"✓ 완료!":`(${pct}%)`}</span>
+              </div>
+              <div style={{height:6,background:"#F0F0EE",borderRadius:3,overflow:"hidden"}}>
+                <div style={{height:"100%",width:`${pct}%`,background:cur.color,borderRadius:3,transition:"width 0.3s"}}/>
+              </div>
+            </div>
+
+            {/* Legend */}
+            <div style={{display:"flex",gap:12,marginBottom:12,paddingLeft:4,flexWrap:"wrap"}}>
+              {[{c:cur.color,l:"목표 달성"},{c:"#1A9955",l:"초과"},{c:"#E84B2A",l:"미달"},{c:"#CCC",l:"스킵"}].map(({c,l})=>(
+                <div key={l} style={{display:"flex",alignItems:"center",gap:4}}>
+                  <div style={{width:9,height:9,borderRadius:3,background:c}}/>
+                  <span style={{fontSize:10,color:"#AAA"}}>{l}</span>
+                </div>
+              ))}
+            </div>
+
+            {/* Week tip */}
+            <div style={{background:"#fff",borderRadius:12,padding:"12px 16px",marginBottom:12,border:"1px solid #EEE",borderLeft:`3px solid ${cur.color}`,boxShadow:"0 1px 6px rgba(0,0,0,0.04)"}}>
+              <div style={{fontSize:9,color:"#CCC",letterSpacing:3,marginBottom:4,textTransform:"uppercase"}}>WEEK {week} · 포인트</div>
+              <div style={{fontSize:12,color:"#999",lineHeight:1.7}}>{WEEK_TIPS[week]}</div>
+            </div>
+
+            {/* Bench chart */}
+            {(day==="mon"||day==="thu")&&(
+              <div style={{background:"#fff",borderRadius:12,padding:"12px 16px",marginBottom:12,border:"1px solid #EEE",boxShadow:"0 1px 6px rgba(0,0,0,0.04)"}}>
+                <div style={{fontSize:9,color:"#CCC",letterSpacing:3,marginBottom:10,textTransform:"uppercase"}}>벤치프레스 4주 진행표</div>
+                <div style={{display:"flex",gap:6}}>
+                  {[1,2,3,4].map(w=>{const d=day==="mon"?BENCH_A[w]:BENCH_B[w];const here=week===w;return(
+                    <div key={w} style={{flex:1,textAlign:"center",padding:"8px 4px",background:here?cur.light:"#FAFAFA",border:`1.5px solid ${here?cur.color:"#EEE"}`,borderRadius:8}}>
+                      <div style={{fontSize:9,color:here?cur.color:"#CCC",marginBottom:4}}>W{w}</div>
+                      <div style={{fontSize:13,fontWeight:700,color:here?cur.color:"#AAA"}}>{d.kg}kg</div>
+                      <div style={{fontSize:9,color:"#CCC",marginTop:2}}>{d.sets}×{d.reps}</div>
+                    </div>
+                  );})}
+                </div>
+              </div>
+            )}
+
+            <div style={{fontSize:10,color:"#BBB",letterSpacing:1,marginBottom:14,paddingLeft:4}}>⏱ {cur.rest}</div>
+
+            {/* Exercise Cards */}
+            {cur.exercises.map((ex,ei)=>{
+              const dc=Array.from({length:ex.sets},(_,si)=>isDone(ei,si)).filter(Boolean).length;
+              const exDone=dc===ex.sets;
+              const lw=getW(ei);
+              return (
+                <div key={ei} style={{background:exDone?"#F2FBF5":"#fff",border:`1.5px solid ${exDone?"#B8E8C8":"#EEEEEC"}`,borderRadius:12,marginBottom:10,overflow:"hidden",boxShadow:exDone?"none":"0 1px 6px rgba(0,0,0,0.04)",transition:"all 0.2s"}}>
+                  <div style={{padding:"14px 16px 10px",borderBottom:`1px solid ${exDone?"#D8F0E0":"#F7F7F5"}`}}>
+                    <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",gap:8}}>
+                      <div style={{flex:1}}>
+                        <div style={{fontSize:14,fontWeight:600,color:exDone?"#2A7A45":"#1A1A1A",marginBottom:3}}>{exDone&&"✓ "}{ex.name}</div>
+                        {ex.note&&<div style={{fontSize:10,color:"#BBB",lineHeight:1.5}}>{ex.note}</div>}
+                      </div>
+                      <div style={{textAlign:"right",flexShrink:0}}>
+                        <div style={{fontSize:13,color:cur.color,fontWeight:700}}>{ex.weight}</div>
+                        <div style={{fontSize:10,color:"#BBB",marginTop:2}}>{ex.sets}×{ex.reps}회</div>
+                      </div>
+                    </div>
+                    {!ex.noW&&(
+                      <button onClick={()=>setWDlg({ei})} style={{marginTop:10,display:"flex",alignItems:"center",gap:8,width:"100%",padding:"8px 12px",borderRadius:8,border:`1.5px solid ${lw!==undefined?cur.color:"#EEE"}`,background:lw!==undefined?cur.light:"#FAFAFA",cursor:"pointer",transition:"all 0.15s"}}>
+                        <span style={{fontSize:15}}>{lw!==undefined?"🏋️":"＋"}</span>
+                        <div style={{flex:1,textAlign:"left"}}>
+                          {lw!==undefined?<span style={{fontSize:13,fontWeight:700,color:cur.color}}>{lw}kg 사용</span>:<span style={{fontSize:12,color:"#BBB"}}>사용 중량 기록하기</span>}
+                        </div>
+                        <span style={{fontSize:10,color:"#CCC"}}>탭</span>
+                      </button>
+                    )}
+                  </div>
+                  <div style={{display:"flex",gap:8,padding:"12px 16px",flexWrap:"wrap"}}>
+                    {Array.from({length:ex.sets},(_,si)=>{
+                      const log=getLog(ei,si);const dn=log!==undefined;const bc=setClr(ei,si,ex.reps,cur.color);
+                      return <button key={si} onClick={()=>openRep(ei,si)} style={{width:46,height:46,borderRadius:8,border:`1.5px solid ${dn?bc:"#E8E8E8"}`,background:dn?bc:"#FAFAFA",color:dn?"#fff":"#CCC",fontSize:12,fontWeight:700,cursor:"pointer",transition:"all 0.15s",display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",boxShadow:dn?`0 2px 8px ${bc}44`:"none",lineHeight:1.1}}>
+                        {dn?<><span style={{fontSize:13}}>{log===0?"—":log}</span>{log!==0&&<span style={{fontSize:8,opacity:0.8}}>회</span>}</>:<span>{si+1}</span>}
+                      </button>;
+                    })}
+                  </div>
+                  {dc>0&&(
+                    <div style={{padding:"0 16px 12px",display:"flex",gap:6,flexWrap:"wrap"}}>
+                      {Array.from({length:ex.sets},(_,si)=>{
+                        const log=getLog(ei,si);if(log===undefined)return null;
+                        const t=parseMax(ex.reps);const diff=log===0?null:log-t;
+                        return <span key={si} style={{fontSize:10,color:"#AAA"}}>{si+1}세트 <span style={{fontWeight:700,color:log===0?"#CCC":diff>0?"#1A9955":diff<0?"#E84B2A":cur.color}}>{log===0?"스킵":`${log}회${diff>0?` (+${diff})`:diff<0?` (${diff})`:""}`}</span></span>;
+                      })}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+
+            {pct===100&&(
+              <div style={{textAlign:"center",padding:"28px 20px",marginTop:8,background:"#fff",borderRadius:14,border:`1.5px solid ${cur.color}44`,boxShadow:`0 4px 20px ${cur.color}15`,marginBottom:20}}>
+                <div style={{fontSize:30,marginBottom:10}}>💪</div>
+                <div style={{fontSize:13,color:cur.color,letterSpacing:3,fontWeight:700,marginBottom:6}}>SESSION COMPLETE</div>
+                <div style={{fontSize:11,color:"#BBB",marginBottom:16}}>오늘도 수고했어.</div>
+                <button onClick={doScreenshot} disabled={capturing} style={{padding:"12px 24px",borderRadius:10,border:"none",background:cur.color,color:"#fff",fontSize:13,fontWeight:700,cursor:"pointer",boxShadow:`0 3px 10px ${cur.color}44`}}>
+                  {capturing?"⏳ 캡처 중...":"📸 오늘 기록 캡처하기"}
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      );
+    }
+
+    // ── Mount ─────────────────────────────────────────────────
+    const root = ReactDOM.createRoot(document.getElementById('root'));
+    root.render(<WorkoutTracker/>);
+    document.getElementById('loading').style.display = 'none';
+  </script>
+
+  <script>
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', () => {
+        navigator.serviceWorker.register('./sw.js')
+          .catch(e => console.log('SW failed:', e));
+      });
+    }
+  </script>
+</body>
+</html>
